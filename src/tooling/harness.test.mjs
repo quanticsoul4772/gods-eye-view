@@ -37,17 +37,23 @@ test('checkCommit accepts a conventional commit with the trailer', () => {
   assert.deepEqual(checkCommit(commit()), []);
 });
 
-test('checkCommit flags a personal committer email, a missing trailer and a vague subject', () => {
+test('checkCommit flags a personal committer email and a vague subject', () => {
   const problems = checkCommit(
     commit({
       committerEmail: 'someone@gmail.com',
       message: 'say when it rounds',
     }),
   );
-  assert.equal(problems.length, 3);
+  assert.equal(problems.length, 2);
   assert.match(problems.join('\n'), /committer email/);
   assert.match(problems.join('\n'), /type\(scope\)/);
-  assert.match(problems.join('\n'), /Co-Authored-By/);
+});
+
+test('checkCommit does not ask for a Co-Authored-By trailer', () => {
+  assert.deepEqual(
+    checkCommit(commit({ message: 'fix(hud): show 1.0 km\n\nWhy.' })),
+    [],
+  );
 });
 
 test('checkCommit flags the attribution line and banned words in any commit', () => {
@@ -173,16 +179,10 @@ test('checkCommit treats only real noreply domains as noreply', () => {
   );
 });
 
-test('checkCommit reads the trailer key case-insensitively and our email in any case', () => {
-  assert.deepEqual(
-    checkCommit(
-      commit({ message: ok.replace('Co-Authored-By', 'Co-authored-by') }),
-    ),
-    [],
-  );
+test('checkCommit reads our email in any case', () => {
   assert.equal(
     checkCommit(commit({ authorEmail: NOREPLY.toUpperCase(), message: 'wip' }))
       .length,
-    2,
+    1,
   );
 });
