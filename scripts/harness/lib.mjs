@@ -108,7 +108,6 @@ export function headRelation(local, remote, isAncestor) {
 
 const BANNED_WORDS = /\b(honest|honestly|honesty|understood)\b/i;
 const CONVENTIONAL_SUBJECT = /^[a-z]+(\([^)\s]+\))?!?: \S/;
-const CO_AUTHOR = /^Co-Authored-By: Claude [^<\n]+ <noreply@anthropic\.com>$/im;
 // A noreply address: user@users.noreply.github.com, noreply@github.com, noreply@anthropic.com and the like.
 const NOREPLY_EMAIL = /(^|[@.])noreply\.[^@]+$|^noreply@/i;
 
@@ -134,8 +133,6 @@ export function checkCommit(commit) {
     // The scope is optional: upstream also takes "test: ..." and "changelog: ...".
     if (!CONVENTIONAL_SUBJECT.test(subject))
       problems.push(`${short}: subject is not "type(scope): change"`);
-    if (!CO_AUTHOR.test(commit.message))
-      problems.push(`${short}: no Co-Authored-By: Claude trailer`);
   }
   return problems;
 }

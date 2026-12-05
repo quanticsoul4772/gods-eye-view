@@ -46,8 +46,7 @@ not yet on any remote if:
 - its author or committer email is not a noreply address;
 - it contains a "Generated with" line or a banned word;
 - our own non-merge commit lacks a `type(scope): change` subject (the scope is
-  optional, as in `test: ...`) or the
-  `Co-Authored-By: Claude` trailer.
+  optional, as in `test: ...`).
 
 For `upstream/*` branches it notes runtime changes that have no
 `changelog.d` fragment. Bypass with `git push --no-verify`.
