@@ -98,15 +98,15 @@ Every shareable layer owns an immutable token in `LAYER_STATE_REGISTRY` and
 token: published v2 links are authored state, and the reservation remains even
 if its layer is later removed.
 
-New layers first use the remaining unreserved single-character digits (`0`
-through `9`), then the two-character base-36 namespace (`00` through `zz`). On the
-current published ledger, `0`, `1`, `2` and `3` are already owned, so the next
-choices are `4` through `9`, then `00`. After rebasing onto the latest `main`, run
-`npm run layer-token:next -- <layer-id>`, add that result to both the permanent
-JSON reservation ledger and registry entry, and keep the exact registered-layer
-count assertion up to date. The token is assigned against the merge-time base, not
-claimed when a PR opens, so another merged layer may require rerunning the
-command after a rebase. Never repurpose a published or retired token.
+New layers first use the remaining unreserved single-character digits, then the
+two-character base-36 namespace. Don't pick a token by hand and don't rely on a
+list of which ones are taken: the ledger moves whenever a layer merges. After
+rebasing onto the latest `main`, run `npm run layer-token:next -- <layer-id>`,
+add that result to both the permanent JSON reservation ledger and registry
+entry, and keep the exact registered-layer count assertion up to date. The
+token is assigned against the merge-time base, not claimed when a PR opens, so
+another merged layer may require rerunning the command after a rebase. Never
+repurpose a published or retired token.
 Run `npm run layer-token:check -- --base-ref origin/main` after the rebase;
 this checks that every published assignment remains reserved and that new
 assignments consume free digits before the two-character tokens, in order.
