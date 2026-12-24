@@ -182,6 +182,85 @@ test('concurrent malformed-file repairs return the same persisted key', async (t
   );
 });
 
+test('a repair publishes its key while another process holds the file open', (t) => {
+  const file = tempKeyFile(t);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'not a key\n');
+  // A second server process reading the key as the repair publishes it: the
+  // open handle is the ordinary case on Windows, which refuses to replace a
+  // path another handle has open. The repair must still publish its key.
+  const reader = fs.openSync(file, 'r');
+  const logged = [];
+  let key;
+  try {
+    key = sharedPanelKey({ file, log: (line) => logged.push(line) });
+  } finally {
+    fs.closeSync(reader);
+  }
+  assert.deepEqual(logged, []);
+  assert.match(key, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(fs.readFileSync(file, 'utf8').trim(), key);
+  assert.equal(sharedPanelKey({ file }), key);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['mcp-panel-key']);
+});
+
+test('a process that finds the key absent mid-repair still shares its key', (t) => {
+  const file = tempKeyFile(t);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'not a key\n');
+  // Another process's repair unlinks the malformed file just after this
+  // process failed to link over it, so the next read finds nothing.
+  const link = fs.linkSync;
+  let calls = 0;
+  t.mock.method(fs, 'linkSync', (...args) => {
+    try {
+      return link(...args);
+    } finally {
+      if (++calls === 1) fs.rmSync(file);
+    }
+  });
+  const logged = [];
+  const key = sharedPanelKey({ file, log: (line) => logged.push(line) });
+  assert.deepEqual(logged, []);
+  assert.equal(fs.readFileSync(file, 'utf8').trim(), key);
+  assert.equal(sharedPanelKey({ file }), key);
+});
+
+test('a repair keeps a key another process creates while the file is missing', (t) => {
+  const file = tempKeyFile(t);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'not a key\n');
+  const open = fs.openSync;
+  const read = fs.readFileSync;
+  let missing = false;
+  let other = null;
+  // The malformed file is gone by the time this process holds the lock.
+  t.mock.method(fs, 'openSync', (target, ...args) => {
+    const fd = open(target, ...args);
+    if (target === `${file}.repair-lock`) {
+      fs.rmSync(file);
+      missing = true;
+    }
+    return fd;
+  });
+  // Right after this process sees it missing, another one creates its key.
+  t.mock.method(fs, 'readFileSync', (target, ...args) => {
+    try {
+      return read(target, ...args);
+    } finally {
+      if (target === file && missing) {
+        missing = false;
+        other = sharedPanelKey({ file });
+      }
+    }
+  });
+  const key = sharedPanelKey({ file });
+  assert.match(other, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(key, other);
+  assert.equal(read(file, 'utf8').trim(), other);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['mcp-panel-key']);
+});
+
 test('an unavailable repair lock falls back without hanging or removing its owner’s lock', (t) => {
   const file = tempKeyFile(t);
   fs.mkdirSync(path.dirname(file), { recursive: true });
