@@ -15,8 +15,18 @@ const newKey = () => randomBytes(32).toString('base64url');
 const notShared = (error) =>
   `panel key not shared (${error.code || error.message}); using a key of this process`;
 
+/** The stored key, null when the file is malformed, undefined when absent. */
 function readKey(file) {
-  const text = fs.readFileSync(file, 'utf8').trim();
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8').trim();
+  } catch (error) {
+    // Publishing a repaired key unlinks before it links, so a reader can
+    // arrive while the path is briefly absent. That means "no key yet",
+    // exactly like never having been created.
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  }
   return KEY_PATTERN.test(text) ? text : null;
 }
 
@@ -47,7 +57,22 @@ function repairKey(file, tmp, key) {
     // A repair completed between our earlier read and acquiring the lock.
     const winner = readKey(file);
     if (winner) return winner;
-    fs.renameSync(tmp, file);
+    // Not rename(): Windows refuses to replace a path another process has
+    // open, and a second server reading the key is the ordinary case here.
+    // Unlinking first leaves that reader's handle valid, and link() still
+    // publishes the whole file at once. Only a file read as malformed is
+    // removed: when it was absent, another process may create a valid key
+    // here at any moment, while a malformed one changes only under this lock.
+    if (winner === null) fs.rmSync(file, { force: true });
+    try {
+      fs.linkSync(tmp, file);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      // A first creation landed in the gap; its key is the published one.
+      const published = readKey(file);
+      if (!published) throw error;
+      return published;
+    }
     return key;
   } finally {
     fs.closeSync(fd);
@@ -80,12 +105,10 @@ export function sharedPanelKey({
   try {
     const existing = readKey(file);
     if (existing) return existing;
-    // Present but not a key: replace it below.
+    // Absent, or present but not a key: create or replace it below.
   } catch (error) {
-    if (error.code !== 'ENOENT') {
-      log(notShared(error));
-      return newKey();
-    }
+    log(notShared(error));
+    return newKey();
   }
   const key = newKey();
   let tmp = null;
