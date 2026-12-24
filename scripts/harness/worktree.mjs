@@ -3,11 +3,12 @@
 //   node scripts/harness/worktree.mjs remove <name> [--force]
 //   node scripts/harness/worktree.mjs list
 //   node scripts/harness/worktree.mjs install-hooks
-// --deps upstream links gev-upstream-deps (default for an origin/* base); local links the main checkout's.
+// --deps upstream links gev-upstream-deps-2 (default for an origin/* base); local links the main checkout's.
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  UPSTREAM_DEPS,
   git,
   linkDir,
   mainCheckout,
@@ -15,6 +16,7 @@ import {
   worktreesDir,
   resolveWorktree,
   run,
+  staleInstall,
   unlinkDir,
 } from './lib.mjs';
 
@@ -42,14 +44,21 @@ if (cmd === 'new') {
     );
   const base = opt('--base', 'origin/main');
   const deps = opt('--deps', base.startsWith('origin/') ? 'upstream' : 'local');
-  const depsDir = path.join(
-    deps === 'upstream'
-      ? path.join(worktreesDir(root), 'gev-upstream-deps')
-      : root,
-    'node_modules',
-  );
+  const depsRoot =
+    deps === 'upstream' ? path.join(worktreesDir(root), UPSTREAM_DEPS) : root;
+  const depsDir = path.join(depsRoot, 'node_modules');
   const wt = resolveWorktree(name, root);
   if (existsSync(wt)) fail(`${wt} exists`);
+  const missing = [
+    'package.json',
+    'package-lock.json',
+    'node_modules/.package-lock.json',
+  ].find((file) => !existsSync(path.join(depsRoot, file)));
+  if (missing)
+    fail(
+      `${path.join(depsRoot, missing)} is missing; ${depsRoot} needs a package.json and package-lock.json${deps === 'upstream' ? ' from origin/main' : ''}, then npm ci --ignore-scripts`,
+    );
+  const stale = staleInstall(depsRoot);
   const [remote, ...ref] = base.split('/');
   if (ref.length)
     run('git', ['-C', root, 'fetch', '-q', remote, ref.join('/')]);
@@ -75,14 +84,18 @@ if (cmd === 'new') {
   );
   if (deps === 'upstream') {
     const lock = readFileSync(
-      path.join(depsDir, '..', 'package-lock.json'),
+      path.join(depsRoot, 'package-lock.json'),
       'utf8',
     ).trim();
     if (lock !== git(wt, 'show', 'HEAD:package-lock.json'))
       console.log(
-        'WARN: gev-upstream-deps lockfile differs from this base; run npm ci there.',
+        `WARN: ${UPSTREAM_DEPS} lockfile differs from ${branch}'s. If origin/main's is newer, copy origin/main's package.json and package-lock.json there and run npm ci --ignore-scripts; otherwise the difference is in ${branch}.`,
       );
   }
+  if (stale.length)
+    console.log(
+      `WARN: ${stale.length} packages in ${depsRoot} are missing or differ from its lockfile (${stale.slice(0, 3).join(', ')}); run npm ci --ignore-scripts there.`,
+    );
 } else if (cmd === 'remove') {
   const [name] = positional;
   if (!name) fail('usage: remove <name> [--force]');
