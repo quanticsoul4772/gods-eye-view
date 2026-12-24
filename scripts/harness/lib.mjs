@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
+  readFileSync,
   readdirSync,
   symlinkSync,
   unlinkSync,
@@ -45,6 +46,9 @@ export function mainCheckout(cwd = process.cwd()) {
 
 /** Every worktree lives here, inside the project folder (excluded through .git/info/exclude). */
 export const worktreesDir = (cwd) => path.join(mainCheckout(cwd), '.worktrees');
+
+/** The folder in `.worktrees/` whose node_modules upstream worktrees link to. */
+export const UPSTREAM_DEPS = 'gev-upstream-deps-2';
 
 /** Resolve a worktree argument: a path, or a bare name under `.worktrees/` in the main checkout. */
 export function resolveWorktree(arg, cwd = process.cwd()) {
@@ -173,6 +177,31 @@ export function linkDir(target, linkPath) {
   if (!existsSync(target)) throw new Error(`link target missing: ${target}`);
   if (existsSync(linkPath)) throw new Error(`already exists: ${linkPath}`);
   symlinkSync(target, linkPath, 'junction');
+}
+
+/**
+ * Packages in `dir` that are missing, extra or another version than its package-lock.json says.
+ * npm skips optional packages for other systems, so a missing one counts only if it's built for this one.
+ */
+export function staleInstall(dir) {
+  const packages = (file) =>
+    JSON.parse(readFileSync(path.join(dir, file), 'utf8')).packages;
+  const wanted = packages('package-lock.json');
+  const listed = packages('node_modules/.package-lock.json');
+  const mayBeMissing = ({ optional, os, cpu, libc }) =>
+    optional &&
+    (libc || !os?.includes(process.platform) || !cpu?.includes(process.arch));
+  return [...new Set([...Object.keys(wanted), ...Object.keys(listed)])]
+    .filter((name) => {
+      if (!name) return false;
+      if (!listed[name]) return !mayBeMissing(wanted[name]);
+      // npm's list stays when a package's folder is deleted, so look for the folder too.
+      return (
+        listed[name].version !== wanted[name]?.version ||
+        !existsSync(path.join(dir, name))
+      );
+    })
+    .sort();
 }
 
 /**

@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   OPEN_PR_CAP,
   UPSTREAM,
+  UPSTREAM_DEPS,
   git,
   headRelation,
   hoursAgo,
@@ -128,10 +129,10 @@ for (const pr of closed)
     `Closed/merged: #${pr.number} ${pr.state} ${pr.closedAt} ${pr.title}`,
   );
 
-// Upstream deps checkout: stale when upstream's lockfile changed since its last npm ci.
+// Upstream packages folder: stale when upstream's lockfile changed since it was copied there.
 const depsLock = path.join(
   worktreesDir(root),
-  'gev-upstream-deps',
+  UPSTREAM_DEPS,
   'package-lock.json',
 );
 try {
@@ -139,10 +140,10 @@ try {
     readFileSync(depsLock, 'utf8').trim() ===
     out('git', ['-C', root, 'show', 'origin/main:package-lock.json']);
   console.log(
-    `gev-upstream-deps lockfile: ${same ? 'matches origin/main' : 'DIFFERS from origin/main (re-run npm ci there)'}`,
+    `${UPSTREAM_DEPS} lockfile: ${same ? 'matches origin/main' : 'DIFFERS from origin/main (copy its package.json and package-lock.json there, then run npm ci --ignore-scripts)'}`,
   );
 } catch (error) {
-  console.log(`gev-upstream-deps lockfile: unreadable (${error.message})`);
+  console.log(`${UPSTREAM_DEPS} lockfile: unreadable (${error.message})`);
 }
 
 // Duplicate watch: an Anthropic/Claude provider from #976's author would overlap feat/agent-anthropic-provider.
