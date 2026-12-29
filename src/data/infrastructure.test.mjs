@@ -150,7 +150,7 @@ test('the datacenter layer builds footprints by their size on screen by default,
 test('dataset URLs still name the complete bundled sources', () => {
   for (const [file, count] of [
     ['datacenters', 4352],
-    ['dams', 706],
+    ['dams', 5945],
   ]) {
     const lines = readFileSync(
       new URL(`./local_data/${file}/${file}.geojsonl`, import.meta.url),
