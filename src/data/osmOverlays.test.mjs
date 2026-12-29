@@ -112,14 +112,26 @@ test('a layer owns no imagery until enabled and removes it on disable', () => {
     maxLevel: 18,
     credit: { text: OSM_OVERLAYS[1].credit },
   });
-  assert.deepEqual(layer.getStats(), { count: 1, error: null });
+  // A drape: the count is the layer itself, and the row words DRAPED for it
+  // instead of a number and an age.
+  assert.deepEqual(layer.getStats(), {
+    count: 1,
+    drape: true,
+    countLabel: 'DRAPED',
+    error: null,
+  });
 
   const [first] = globe.layers;
   layer.disable();
   assert.equal(globe.layers.length, 0);
   assert.equal(first.removed, true);
   assert.deepEqual(layer.diagnostics(), { host: 'none', ownedCount: 0 });
-  assert.deepEqual(layer.getStats(), { count: 0, error: null });
+  assert.deepEqual(layer.getStats(), {
+    count: 0,
+    drape: true,
+    countLabel: '',
+    error: null,
+  });
 
   layer.enable();
   assert.notEqual(globe.layers[0], first, 're-enabling adds a fresh layer');

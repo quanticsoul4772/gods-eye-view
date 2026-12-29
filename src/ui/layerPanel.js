@@ -336,7 +336,8 @@ function cappedCountText(stats) {
  * (radio.css). An enabled capped layer (`stats.capped`) counts what it shows of
  * its own `totalCount` (`cap`), and its hint takes its own line in every
  * locale; a status chip never hides that hint, which keeps its last value
- * through a refresh.
+ * through a refresh. A drape (`stats.drape`: a picture whose `count` is the
+ * layer itself, not features) reads its own label or "—", never a number.
  * @param {object} stats Layer stats.
  * @param {{enabled?: boolean}} [options]
  * @returns {{text: string, empty: boolean, countLine: boolean, cap: boolean}}
@@ -347,7 +348,8 @@ export function presentLayerCount(stats = {}, { enabled = true } = {}) {
       ? stats.countLabel
       : '';
   const hint = !label && enabled ? cappedCountText(stats) : '';
-  const text = label || hint || (stats.count ? formatCount(stats.count) : '—');
+  const counted = Boolean(stats.count) && stats.drape !== true;
+  const text = label || hint || (counted ? formatCount(stats.count) : '—');
   return {
     text,
     empty: text === '—',
@@ -1265,9 +1267,14 @@ export class LayerPanel {
     ) {
       return `${source} · ${translateStatusMessage(stats.statusMessage.trim())}`;
     }
-    const ago = stats.lastUpdate
-      ? this._timeAgo(stats.lastUpdate, stats.atMs)
-      : t('never');
+    // A drape (`stats.drape`) is a picture: no tile tells the layer when it
+    // arrived, so the line is the source alone where a feed names its age.
+    // "never" there would read as if nothing had loaded.
+    const ago = stats.drape
+      ? ''
+      : stats.lastUpdate
+        ? this._timeAgo(stats.lastUpdate, stats.atMs)
+        : t('never');
     if (stats.loading) {
       const loadingLabel =
         typeof stats.loadingLabel === 'string' && stats.loadingLabel.trim()
@@ -1323,6 +1330,7 @@ export class LayerPanel {
         loadingLabel: translateStatusLine(stats.loadingLabel.trim()),
       });
     }
+    if (!ago) return source;
     return t('{source} · {ago}', { source, ago });
   }
 

@@ -1,5 +1,8 @@
 import { NO_IMAGERY_HOST } from '../maps/imageryHost.js';
 import { msg } from '../i18n/marker.js';
+// Worded here, as the library's tile entries word their own count label;
+// getStats() runs on every poll, so the label follows a language switch.
+import { t } from '../i18n/index.js';
 // The application's renderer gives the globe port; a viewer with no
 // renderer bound gets one from the factory its Cesium side loads.
 import { findGlobe } from '../render/rendererOf.js';
@@ -118,6 +121,27 @@ export function createOsmOverlayLayer(overlay, { globeOf = findGlobe } = {}) {
     }
   }
 
+  /**
+   * The row's stats from the current state, reading nothing: also the row
+   * before init (`getInitialStats`), so a layer never switched on is a drape
+   * too.
+   */
+  function rowStats() {
+    const hiddenReason = osmOverlayHiddenReason(enabled, surface);
+    return {
+      // The count is the drape itself (loading feedback, feed state and
+      // the voice readout gate on it), never a number of marks.
+      count: enabled ? 1 : 0,
+      // A picture without a count or an update time: the row must word
+      // neither a number nor an age for it (`presentLayerCount`,
+      // `_buildMetaText`). An overlay with nothing to drape on says only
+      // its reason.
+      drape: true,
+      countLabel: enabled && !hiddenReason ? t('DRAPED') : '',
+      error: hiddenReason,
+    };
+  }
+
   return {
     id: overlay.id,
     name: overlay.name,
@@ -151,16 +175,14 @@ export function createOsmOverlayLayer(overlay, { globeOf = findGlobe } = {}) {
     update() {
       return true;
     },
+    getInitialStats: rowStats,
     getStats() {
       // Without a controller subscription the stats poll doubles as the
       // map-stack watch.
       if (enabled && !unsubscribeMap) surface = drapeSurface();
       // No globe port yet (a viewer whose renderer came later): try again.
       if (enabled && !owned) sync();
-      return {
-        count: enabled ? 1 : 0,
-        error: osmOverlayHiddenReason(enabled, surface),
-      };
+      return rowStats();
     },
     /** Owned layer count and drape surface, for tests and live gates. */
     diagnostics() {
