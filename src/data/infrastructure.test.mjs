@@ -149,7 +149,7 @@ test('the datacenter layer builds footprints by their size on screen by default,
 
 test('dataset URLs still name the complete bundled sources', () => {
   for (const [file, count] of [
-    ['datacenters', 4352],
+    ['datacenters', 4278],
     ['dams', 706],
   ]) {
     const lines = readFileSync(

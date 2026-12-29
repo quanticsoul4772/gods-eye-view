@@ -59,7 +59,7 @@ function yieldParseSlice(signal) {
 
 /**
  * Parse GeoJSON Lines asynchronously in time-sliced chunks so large bundled
- * datasets (e.g. 4,352+ datacenters) never block a render frame on activation.
+ * datasets (e.g. 4,200+ datacenters) never block a render frame on activation.
  * Produces the exact same feature array as {@link parseGeojsonLines} while
  * yielding between line batches and aborting cleanly on `signal`.
  * @param {string} text
