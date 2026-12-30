@@ -35,6 +35,7 @@ import {
 import { inputFor as defaultInputFor } from '../input/dispatcher.js';
 import { isUnderOtherCard } from './pickRegistry.js';
 import {
+  INFRA_LOD_ACTIVE_MAX,
   selectInfraLod,
   applyInfraEvictionGrace,
   shouldRecomputeInfraLod,
@@ -1214,6 +1215,7 @@ export function createLocalGeoJsonLayer(
     } else {
       drawn.sets.dots.upsert(changed.map(dotItem));
       const pins = changed.filter((record) => record.part.kind === 'point');
+      for (const record of pins) drawn.unpinned.delete(record);
       if (pins.length) drawn.sets.pins.upsert(pins.map(pinItem));
     }
     // The selected footprint is drawn at any height. An unbuilt one joins
@@ -1344,7 +1346,8 @@ export function createLocalGeoJsonLayer(
   /**
    * Build the sets for the parsed features: a fill for each polygon (with a
    * footprintMinPx the walks build them instead), a draped
-   * line for each line, a pin for each point, and a stem and its dot
+   * line for each line, a pin for each point (of many on the ground, the
+   * walks add those that show), and a stem and its dot
    * for each polygon and point. Hidden until the enable finishes, as the
    * loader's data source was. Each record's context is made here and
    * registered by the caller once the build has succeeded.
@@ -1382,6 +1385,8 @@ export function createLocalGeoJsonLayer(
       count: new Set(parts.map((part) => localFeatureKey(part.feature))).size,
       // The polygon records whose fills are built.
       footprints: new Set(),
+      // Point records whose pins on the ground are not in the pin set yet.
+      unpinned: new Set(),
       // A rebuild of the fills or raised set not yet drawn (only where sets
       // say when they are drawn), and whether a plan wanted another
       // meanwhile: it is planned again once the rebuild is drawn.
@@ -1435,7 +1440,7 @@ export function createLocalGeoJsonLayer(
       }
 
       const lines = [];
-      const pins = [];
+      const pinned = [];
       for (const part of parts) {
         if (part.kind === 'empty') continue;
         const properties = part.feature.properties ?? {};
@@ -1635,9 +1640,13 @@ export function createLocalGeoJsonLayer(
           enumerable: true,
         });
         built.records.push(record);
-        if (part.kind !== 'polygon' && !useBadgeMarkers)
-          pins.push(pinItem(record));
+        if (part.kind !== 'polygon' && !useBadgeMarkers) pinned.push(record);
       }
+      // Each pin on the ground has the renderer pick the terrain under it.
+      // With more of them than can show at once, the walks add them.
+      const onGround = pinned.filter((record) => record.part.pinClamped);
+      if (onGround.length > INFRA_LOD_ACTIVE_MAX)
+        built.unpinned = new Set(onGround);
       // Gated, the walks choose the fills to build.
       if (!footprintsGated)
         drawFootprints(
@@ -1651,7 +1660,9 @@ export function createLocalGeoJsonLayer(
         for (const record of built.records)
           record.atlasStreet = atlasTier.street;
       sets.pins.set(
-        useBadgeMarkers ? built.records.map(badgeMarkerItem) : pins,
+        useBadgeMarkers
+          ? built.records.map(badgeMarkerItem)
+          : pinned.filter((record) => !built.unpinned.has(record)).map(pinItem),
       );
       const gossamer = stemStyle === 'gossamer';
       for (const record of built.records) {
@@ -1738,11 +1749,28 @@ export function createLocalGeoJsonLayer(
       if (
         kind !== 'polygon' &&
         !useBadgeMarkers &&
-        (shown.has(record) || !pinClamped)
+        (shown.has(record) || !pinClamped) &&
+        !drawn.unpinned.has(record)
       )
         pins.push(pinItem(record));
     }
     upsertFootprints(drawn, shown);
+    if (pins.length) drawn.sets.pins.upsert(pins);
+  }
+
+  /**
+   * Add the pins not in the set yet of those of these records that show. An
+   * added pin stays, and shows or hides in place. A walk passes every active
+   * record: one visible since the build is in no walk's changes.
+   * @param {object} drawn
+   * @param {object[]} records
+   */
+  function addShownPins(drawn, records) {
+    if (!drawn.unpinned.size) return;
+    const pins = [];
+    for (const record of records)
+      if (record.visible && drawn.unpinned.delete(record))
+        pins.push(pinItem(record));
     if (pins.length) drawn.sets.pins.upsert(pins);
   }
 
@@ -2865,6 +2893,7 @@ export function createLocalGeoJsonLayer(
               );
             }
             writeChanges(drawn, moved, shown);
+            addShownPins(drawn, activeRecords);
             if (footprintsDue)
               planFootprints(drawn, pose, sizing.ground, sizing.canvasHeight);
             // Tiles ARE streaming in: real progress re-opens the give-up budget

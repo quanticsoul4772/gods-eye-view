@@ -16,7 +16,7 @@ import {
   getRenderGovernorDiagnostics,
   _resetRenderGovernorForTest,
 } from '../renderGovernor.js';
-import { getContextStore } from './contextStore.js';
+import { getContextStore, selectEntityContext } from './contextStore.js';
 import { readEntityRecord } from './entityRecords.js';
 import { framePortFor } from '../testSupport/fakeFramePort.mjs';
 import { bindFakeGroundRenderer } from '../testSupport/fakeGroundRenderer.mjs';
@@ -1109,4 +1109,145 @@ test('malformed HTTP 200 body clears raw text cache so subsequent re-enable reco
   );
   assert.equal(layer.getStats().error, null);
   assert.equal(layer.getStats().count, 1);
+});
+
+// Pins on the ground: the renderer picks the terrain under each, so with more
+// of them than can show at once a pin waits until its feature shows.
+const cluster = (prefix, lon, count) =>
+  Array.from({ length: count }, (_, i) =>
+    makePointFeature(
+      `${prefix}-${i}`,
+      lon + (i % 40) * 0.005,
+      38.95 + Math.floor(i / 40) * 0.005,
+    ),
+  );
+// Two clusters, each beyond the other's horizon from this height.
+const PIN_HEIGHT_M = 100_000;
+const HOME = { lon: -77.45, lat: 38.95, height: PIN_HEIGHT_M };
+const TWO_CLUSTERS = [
+  ...cluster('a', -77.45, 1000),
+  ...cluster('b', -40, 1000),
+];
+const shownIds = (set) =>
+  [...set.items.values()]
+    .filter((item) => item.show)
+    .map((item) => item.id)
+    .sort();
+/** Every point that shows (its dot says) has a showing pin, and no other. */
+function assertPinsFollow(fake, expected) {
+  const visible = shownIds(fake.set('dots'));
+  assert.equal(visible.length, expected);
+  assert.deepEqual(shownIds(fake.set('pins')), visible);
+}
+
+test('of many points on the ground, a pin is drawn once its point shows', async (t) => {
+  const env = await createBudgetHarness(t, {
+    features: TWO_CLUSTERS,
+    eye: HOME,
+  });
+  const clock = installFakeClock(t);
+  const pins = () => env.fake.set('pins').items;
+  assert.equal(pins().size, 0, 'none at the build');
+
+  // The first walk: points that showed from the start change nothing, and
+  // have their pins all the same.
+  env.fake.preRender.raise();
+  assert.equal(pins().size, 420);
+  assertPinsFollow(env.fake, 420);
+  for (const pin of pins().values()) assert.equal(pin.height, 'clampGround');
+  const first = [...pins().keys()];
+
+  env.fake.setEye(-40, 38.95, PIN_HEIGHT_M);
+  env.fake.moveEnd.raise();
+  clock.advance(500);
+  env.fake.preRender.raise();
+  assertPinsFollow(env.fake, 420);
+  assert.equal(pins().size, 840, 'added pins stay');
+  for (const id of first) assert.equal(pins().get(id).show, false, id);
+
+  env.fake.setEye(HOME.lon, HOME.lat, PIN_HEIGHT_M);
+  env.fake.moveEnd.raise();
+  clock.advance(500);
+  env.fake.preRender.raise();
+  assertPinsFollow(env.fake, 420);
+
+  env.layer.disable(env.viewer);
+  await env.layer.enable(env.viewer);
+  assert.equal(pins().size, 0, 'the new build starts over');
+  clock.advance(500);
+  env.fake.preRender.raise();
+  assertPinsFollow(env.fake, 420);
+});
+
+test('a selected point has its pin without a walk, and after a replacement', async (t) => {
+  const originalWindow = globalThis.window;
+  globalThis.window = new EventTarget();
+  const env = await createBudgetHarness(t, {
+    features: TWO_CLUSTERS,
+    eye: HOME,
+  });
+  // After the harness's own cleanup, which still dispatches to the window.
+  t.after(() => {
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  });
+  const clock = installFakeClock(t);
+  const pins = () => env.fake.set('pins').items;
+  const select = (id) =>
+    selectEntityContext(env.fake.set('stems').items.get(id).meta);
+
+  select('a-999');
+  assert.deepEqual([...pins().keys()], ['a-999']);
+  assert.equal(pins().get('a-999').scale, 1.18);
+  assert.equal(pins().get('a-999').show, true);
+
+  // Another, on the far side, still before any walk.
+  select('b-7');
+  assert.deepEqual([...pins().keys()], ['a-999', 'b-7']);
+  assert.equal(pins().get('b-7').scale, 1.18);
+  assert.equal(pins().get('a-999').scale, 1);
+  env.fake.preRender.raise();
+  assert.equal(pins().get('b-7').show, false, 'behind the horizon');
+  assert.deepEqual(
+    shownIds(env.fake.set('pins')),
+    shownIds(env.fake.set('dots')),
+  );
+
+  await env.layer.replaceFeatures(env.viewer, TWO_CLUSTERS);
+  assert.deepEqual([...pins().keys()], ['b-7'], 'before any walk');
+  assert.equal(pins().get('b-7').scale, 1.18);
+  clock.advance(500);
+  env.fake.preRender.raise();
+  assert.equal(shownIds(env.fake.set('pins')).length > 0, true);
+  assert.equal(pins().get('b-7').show, false);
+  assert.deepEqual(
+    shownIds(env.fake.set('pins')),
+    shownIds(env.fake.set('dots')),
+  );
+});
+
+test('as many points as can show at once have every pin from the build', async (t) => {
+  for (const [count, drawn] of [
+    [100, 100],
+    [420, 420],
+    [421, 0],
+  ]) {
+    const env = await createBudgetHarness(t, {
+      features: cluster('few', -77.45, count),
+      eye: HOME,
+    });
+    assert.equal(env.fake.set('pins').items.size, drawn, `${count} points`);
+    env.layer.destroy(env.viewer);
+    env.fake.unbind();
+  }
+});
+
+test('a pin on a stem tip is drawn at the build among many on the ground', async (t) => {
+  const high = makePointFeature('high', -77.45, 38.95);
+  high.geometry.coordinates.push(50);
+  const env = await createBudgetHarness(t, {
+    features: [...cluster('a', -77.45, 500), high],
+    eye: HOME,
+  });
+  assert.deepEqual([...env.fake.set('pins').items.keys()], ['high']);
 });

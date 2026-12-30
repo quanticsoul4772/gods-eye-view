@@ -7192,7 +7192,10 @@ Datacenters and dams retain their full datasets while limiting active marker
 stems per layer: 80 at camera heights of 3,000 km or above, 200 from 200 km,
 and 420 below 200 km. Selection favors existing label priority and nearby
 features, retains stable choices across small camera movements, and refreshes
-during continuous motion. Disable/re-enable resets selection cleanly.
+during continuous motion. Disable/re-enable resets selection cleanly. Without
+badge markers, a layer with more than 420 points on the ground adds each one's
+pin only once the point has shown or is selected, and keeps it from then on,
+because the renderer picks the terrain under every such pin.
 Close-up stem sizing uses camera-to-feature distance without a 5 km minimum.
 Unchanged overlay entries do not request another frame; moved positions,
 changed membership and re-enabling still publish. Ground sampling waits for
