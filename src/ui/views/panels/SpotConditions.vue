@@ -2,7 +2,8 @@
 import { computed, inject, nextTick, unref, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { formatNumber, onLocaleChange, t } from '../../../i18n/index.js';
 import { contextAgeText } from '../../contextTime.js';
-import { hazardReadNear, hazardRowCap, hazardSearchFields, HAZARD_LAYERS } from '../../spotConditions.js';
+import { hazardReadNear, hazardRowCap, hazardSearchFields, hazardsOutOfDate, HAZARD_LAYERS } from '../../spotConditions.js';
+import { worldClock } from '../../../time/worldClock.js';
 import { useOmnibarStore } from '../../stores/omnibar.js';
 import { shownLayerName } from '../../layerNames.js';
 import { flightsFeedStatus, inspectorFeedLabel, presentLayerRow, splitBar } from '../../layerRowState.js';
@@ -286,7 +287,9 @@ const alerts = computed(() => {
 // also on a satellite's card. They
 // are read again once the item has moved more than `settleKm` (after a
 // short settle), when the radius or FIRMS changes, in a new language, and
-// every five minutes while the card stays open.
+// every five minutes while the card stays open. The cache and the card both
+// follow the world clock (`hazardsOutOfDate`): once what is shown is for
+// another time, the rows go at once and are read again after the settle.
 
 // Far enough out to see the markers (and pick one), not just the ground.
 const HAZARD_RANGE_M = { quake: 120000, storm: 1500000, wildfire: 40000, hotspots: 180000 };
@@ -298,6 +301,11 @@ const hazardsFailed = ref([]);
 let hazardsAt = null;
 let readingHazards = 0;
 let settleTimer = 0;
+// The clock states behind the rows shown and the read under way.
+let hazardClocks = [];
+// The settle after the clock moved, and the jump count it started at.
+let clockTimer = 0;
+let clockJumps = 0;
 const layerRows = () => omnibar.controls?.layers() || [];
 // Satellite fire hits need FIRMS on: read live wherever it decides a request
 // or a row, never from a copy that may be seconds old.
@@ -311,14 +319,43 @@ const firesOn = computed(() => {
   return firmsLive();
 });
 async function readHazards() {
+  // The read after the clock settles takes everything as it is by then.
+  if (clockTimer) return;
   hazardsAt = { lat: props.lat, lon: props.lon };
   const mine = ++readingHazards;
-  const { rows, failed } = await hazardReadNear(props.lat, props.lon, contextRadiusKm.value, { fires: firmsLive(), excludeKey: props.excludeKey })
-    .catch(() => ({ rows: [], failed: Object.keys(HAZARD_LAYERS) }));
+  const asked = worldClock.getState();
+  hazardClocks = [...hazardClocks, asked];
+  const { rows, failed, clocks } = await hazardReadNear(props.lat, props.lon, contextRadiusKm.value, { fires: firmsLive(), excludeKey: props.excludeKey })
+    .catch(() => ({ rows: [], failed: Object.keys(HAZARD_LAYERS), clocks: [asked] }));
   if (readingHazards !== mine) return;
+  hazardClocks = clocks;
+  // A kept feed may be from before the time the clock has since stopped at.
+  const state = worldClock.getState();
+  if (clocks.some((clock) => hazardsOutOfDate(clock, state))) return rereadForClock(state);
   hazards.value = rows;
   hazardsFailed.value = failed;
   hazardsPending.value = false;
+}
+// Drop what is shown or on its way, and read once the clock has settled.
+function rereadForClock(state) {
+  readingHazards++;
+  hazardClocks = [];
+  clockJumps = state.jumps;
+  hazards.value = [];
+  hazardsFailed.value = [];
+  hazardsPending.value = true;
+  clearTimeout(clockTimer);
+  clockTimer = setTimeout(() => {
+    clockTimer = 0;
+    void readHazards();
+  }, SETTLE_MS);
+}
+// Heard every frame while the clock plays: nothing changes unless it must.
+function onClock(state) {
+  if (clockTimer) {
+    // Each further jump restarts the settle; a player's steps do not.
+    if (!state.stepping && state.jumps !== clockJumps) rereadForClock(state);
+  } else if (hazardClocks.some((clock) => hazardsOutOfDate(clock, state))) rereadForClock(state);
 }
 watch(
   () => [props.lat, props.lon],
@@ -332,6 +369,7 @@ watch(
 );
 watch([contextRadiusKm, firesOn], () => void readHazards());
 const stopLocale = onLocaleChange(() => void readHazards());
+const stopClock = worldClock.subscribe(onClock);
 let rereadTimer = 0;
 onMounted(() => {
   rereadTimer = setInterval(() => void readHazards(), REREAD_MS);
@@ -339,7 +377,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearInterval(rereadTimer);
   clearTimeout(settleTimer);
+  clearTimeout(clockTimer);
   stopLocale();
+  stopClock();
 });
 const hazardLayers = computed(() => {
   void store.managerVersion;

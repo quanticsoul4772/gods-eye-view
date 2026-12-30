@@ -12,6 +12,7 @@ import { acresText } from '../layers/perimeters/cards.js';
 import { knownAt } from '../layers/perimeters/records.js';
 import { createFirmsSource } from '../layers/firms/source.js';
 import { firmsWindowLabel } from '../layers/firms/windowLabel.js';
+import { worldClock } from '../time/worldClock.js';
 import { hazardSourcesNow } from './hazardSources.js';
 
 export { useHazardSources } from './hazardSources.js';
@@ -37,7 +38,8 @@ export const hazardSearchFields = (hazard, layerName) => [
 ];
 
 // Weather is kept per spot. Hazard feeds are global snapshots shared by
-// all spots for a few minutes.
+// all spots for a few minutes, less when the world clock moves off the time
+// they were read at.
 
 const BRIEF_TTL_MS = 10 * 60_000;
 const FEED_TTL_MS = 5 * 60_000;
@@ -68,6 +70,23 @@ export function regionalBrief(lat, lon, load, { force = false } = {}) {
   return promise;
 }
 
+/**
+ * Whether hazards read at the world clock state `readAt` are for another time
+ * than `state`: the clock has jumped since (a stepping player seeks at every
+ * step, so not while one steps), or, away from live and not playing, its time
+ * is more than the feeds' few minutes from theirs.
+ * @param {{jumps: number, timeMs: number}} readAt
+ * @param {ReturnType<typeof worldClock.getState>} [state]
+ */
+export function hazardsOutOfDate(readAt, state = worldClock.getState()) {
+  if (state.jumps !== readAt.jumps && !state.stepping) return true;
+  return (
+    !state.live &&
+    !state.playing &&
+    Math.abs(state.timeMs - readAt.timeMs) > FEED_TTL_MS
+  );
+}
+
 const feeds = new Map();
 let feedsVersion = 0;
 function snapshot(name, load, force) {
@@ -78,13 +97,21 @@ function snapshot(name, load, force) {
     feedsVersion = version;
   }
   const kept = feeds.get(name);
-  if (!force && kept && Date.now() - kept.at < FEED_TTL_MS) return kept.promise;
+  const clock = worldClock.getState();
+  if (
+    !force &&
+    kept &&
+    Date.now() - kept.at < FEED_TTL_MS &&
+    !hazardsOutOfDate(kept.clock, clock)
+  )
+    return kept;
   // A source that is not there throws at once: unavailable, as a failed read.
   const promise = Promise.resolve()
     .then(load)
     .catch(() => null);
-  feeds.set(name, { at: Date.now(), promise });
-  return promise;
+  const read = { at: Date.now(), clock, promise };
+  feeds.set(name, read);
+  return read;
 }
 
 // Read hazard `name` through the application's source, else `byDefault()`,
@@ -124,7 +151,8 @@ function stormTitle(storm) {
  * whose requested feeds were unavailable. Every kind uses the same
  * radius, the one Context's radius control sets. Satellite fire hits need a
  * FIRMS key the browser cannot see, so they are read only with `fires`: while
- * the FIRMS layer is on, which has found the key works.
+ * the FIRMS layer is on, which has found the key works. `clocks` holds the
+ * world clock state each feed used was read at, for `hazardsOutOfDate`.
  */
 export async function hazardReadNear(
   lat,
@@ -133,12 +161,15 @@ export async function hazardReadNear(
   { fires: withFires = false, force = false, excludeKey = '' } = {},
 ) {
   const here = { lat, lon };
-  const [quakeRows, stormSnap, perimeterSnap, fireSnap] = await Promise.all([
+  const reads = [
     feed('earthquakes', createUsgsEarthquakeSource, force),
     feed('cyclones', createCycloneSource, force),
     feed('perimeters', createWfigsPerimeterSource, force),
     withFires ? feed('fires', createFirmsSource, force) : null,
-  ]);
+  ];
+  const [quakeRows, stormSnap, perimeterSnap, fireSnap] = await Promise.all(
+    reads.map((read) => read?.promise ?? null),
+  );
   const found = [];
   const add = (row) => {
     row.distanceKm = greatCircleKm(here, row.at);
@@ -262,7 +293,8 @@ export async function hazardReadNear(
   if (perimeterSnap === null) failed.push('wildfire');
   if (withFires && (fireSnap === null || fireSnap.keyRequired))
     failed.push('hotspots');
-  return { rows: found, failed };
+  const clocks = reads.filter(Boolean).map((read) => read.clock);
+  return { rows: found, failed, clocks };
 }
 
 /** Title-case copy for a WMO weather code, and the icon that goes with it. */

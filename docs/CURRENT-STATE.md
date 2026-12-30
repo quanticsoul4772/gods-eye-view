@@ -1740,7 +1740,10 @@ radius (on a satellite's card too, even when its Nearby lists its swath instead)
 public feeds also while those layers are off, and satellite fire hits only
 while the FIRMS layer is on (no `/api/firms` request otherwise). The feeds
 are global snapshots kept 5 minutes whichever spot asks, so a pick fetches
-each at most once every 5 minutes. They are read through the sources the
+each at most once every 5 minutes, except that they follow the world clock: a
+jump (not a stepping player's steps), or a stop more than 5 minutes of world
+time from where they were read, drops a card's hazard rows and reads again
+after a short settle. They are read through the sources the
 application gave its Earthquakes, Cyclones, Fire Perimeters and FIRMS layers
 (`useHazardSources`, `src/ui/hazardSources.js`, set by `createApplicationCatalog` for its lifetime; the
 newest application still running is read), so
